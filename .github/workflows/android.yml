@@ -1,0 +1,63 @@
+name: Build ZAEM Earbuds APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Unzip and locate project
+        run: |
+          set -e
+          rm -rf work && mkdir work
+          unzip -q ZAEM_Earbuds_3_0_Update.zip -d work
+          FOUND=$(find work -name 'settings.gradle*' -not -path '*/__MACOSX/*')
+          if [ "$(printf '%s\n' "$FOUND" | grep -c .)" != "1" ]; then
+            echo "Expected exactly one settings.gradle, found: $FOUND"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$FOUND")" >> "$GITHUB_ENV"
+
+      - name: Install Android SDK 35
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;34.0.0" > /dev/null
+
+      - name: Build debug APK
+        run: gradle -p "$PROJECT_DIR" :app:assembleDebug --stacktrace
+
+      - name: Verify APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt" dump badging "$APK" | head -n 5
+          cp "$APK" app-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app-debug.apk
+
+      - name: Publish direct download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}-${{ github.run_attempt }}"
+          gh release create "$TAG" app-debug.apk --title "ZAEM Earbuds $TAG" --notes "Debug APK"
+          echo "Download: https://github.com/${{ github.repository }}/releases/download/$TAG/app-debug.apk" >> "$GITHUB_STEP_SUMMARY"
